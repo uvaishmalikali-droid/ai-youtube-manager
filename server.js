@@ -221,8 +221,10 @@ app.post(
     const videoPath = req.files?.video?.[0]?.path;
     const audioPath = req.files?.audio?.[0]?.path;
 
-    const outputPath =
-      os.tmpdir() + "/" + crypto.randomUUID() + ".mp4";
+    const outputPath = path.join(
+      os.tmpdir(),
+      crypto.randomUUID() + ".mp4"
+    );
 
     let cleaned = false;
 
@@ -230,11 +232,7 @@ app.post(
       if (cleaned) return;
       cleaned = true;
 
-      for (const file of [
-        videoPath,
-        audioPath,
-        outputPath
-      ]) {
+      for (const file of [videoPath, audioPath, outputPath]) {
         if (file) {
           try {
             await fs.promises.unlink(file);
@@ -245,75 +243,43 @@ app.post(
       editorBusy = false;
     };
 
-    if (!videoPath || !audioPath) {
-      await cleanup();
-
-      return res.status(400).json({
-        success: false,
-        message: "Please upload both video and MP3 audio."
-      });
-    }
-
-    if (!ffmpegPath) {
-      await cleanup();
-
-      return res.status(500).json({
-        success: false,
-        message: "FFmpeg is not available."
-      });
-    }
-
-    const ffmpeg = spawn(ffmpegPath, [
-      "-y",
-      "-i", videoPath,
-      "-i", audioPath,
-      "-map", "0:v:0",
-      "-map", "1:a:0",
-      "-c:v", "copy",
-      "-c:a", "aac",
-      "-b:a", "128k",
-      "-shortest",
-      "-movflags", "+faststart",
-      outputPath
-    ]);
-
-    let errorOutput = "";
-
-    ffmpeg.stderr.on("data", data => {
-      errorOutput += data.toString();
-    });
-
-    ffmpeg.on("error", async error => {
-      console.error("FFmpeg start error:", error.message);
-
-      await cleanup();
-
-      if (!res.headersSent) {
-        res.status(500).json({
-          success: false,
-          message: "Could not start video editor."
-        });
+    try {
+      if (!videoPath) {
+        throw new Error("Pehle video select karein.");
       }
-    });
 
-    ffmpeg.on("close", async code => {
-      if (code !== 0) {
-        console.error(
-          "FFmpeg error:",
-          errorOutput.slice(-2000)
+      if (!ffmpegPath) {
+        throw new Error("FFmpeg available nahi hai.");
+      }
+
+      const videoHasAudio = await editorHasAudio(videoPath);
+
+      if (!videoHasAudio && !audioPath) {
+        throw new Error(
+          "Video mein awaaz nahi hai. MP3 upload karein ya apni voice record karein."
         );
-
-        await cleanup();
-
-        if (!res.headersSent) {
-          res.status(500).json({
-            success: false,
-            message: "Video editing failed."
-          });
-        }
-
-        return;
       }
+
+      const args = ["-y", "-i", videoPath];
+
+      if (audioPath) {
+        args.push("-i", audioPath);
+      }
+
+      args.push(
+        "-map", "0:v:0",
+        ...(audioPath
+          ? ["-map", "1:a:0"]
+          : ["-map", "0:a:0"]),
+        "-c:v", "copy",
+        "-c:a", "aac",
+        "-b:a", "128k",
+        "-shortest",
+        "-movflags", "+faststart",
+        outputPath
+      );
+
+      await editorRunFfmpeg(args);
 
       res.download(
         outputPath,
@@ -326,8 +292,21 @@ app.post(
           await cleanup();
         }
       );
-    });
+
+    } catch (error) {
+      console.error("Editor merge error:", error.message);
+
+      await cleanup();
+
+      if (!res.headersSent) {
+        res.status(500).json({
+          success: false,
+          message: error.message
+        });
+      }
+    }
   }
+);
 );
 
 // ================================
