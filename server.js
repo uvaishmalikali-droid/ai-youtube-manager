@@ -307,7 +307,6 @@ app.post(
     }
   }
 );
-);
 
 // ================================
 // AI CAPTIONS BURN INTO VIDEO API
